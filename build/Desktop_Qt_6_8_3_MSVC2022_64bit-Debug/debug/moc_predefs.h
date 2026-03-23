@@ -1,5 +1,5 @@
-#define _MSC_VER 1944
-#define _MSC_FULL_VER 194435208
+#define _MSC_VER 1950
+#define _MSC_FULL_VER 195035724
 #define _MSC_BUILD 0
 #define _M_AMD64 100
 #define _M_X64 100
