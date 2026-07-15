@@ -65,6 +65,12 @@ EnterWidget::~EnterWidget()
 {
 }
 
+void EnterWidget::closeEvent(QCloseEvent* event)
+{
+    emit windowClosed();
+    event->accept();
+}
+
 void EnterWidget::openMainWindow()
 {
     MainWidget* mainWindow = new MainWidget(this);

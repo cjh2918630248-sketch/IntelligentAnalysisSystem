@@ -2,12 +2,14 @@
 #include "ui_mainwidget.h"
 #include "CalXLSX.h"
 #include "enterwidget.h"
-#include "reportwidget.h"
+#include "reportmanagerwidget.h"
 
 #include <QtCharts/QChartView>
 #include <QtCharts/QLineSeries>
 #include <QtCharts/QValueAxis>
 #include <QtCharts/QChart>
+#include <QFileDialog>
+#include <QFile>
 
 // ── 进度辅助宏（更新 loadingWidget 并强制处理事件） ──
 #define LOADING_PROGRESS(pct, msg)              \
@@ -39,6 +41,8 @@ MainWidget::MainWidget(EnterWidget* enterWidget, QWidget *parent)
     LOADING_PROGRESS(100, "加载完成！");
 
     resize(1100, 860);
+
+    ui->lineEdit_timeInterval->setText(QString::number(calXLSXInstance->getTimeInterval()));
 
     // 延迟 300ms 关闭加载窗口，让用户看到 100%
     QTimer::singleShot(300, this, [this]() {
@@ -177,6 +181,18 @@ static QVector<double> downsample(const QVector<double>& src, int maxPoints)
     return out;
 }
 
+// 预定义颜色调色板，确保多热电偶在图表上清晰区分
+static const QList<QColor> kTcColorPalette = {
+    QColor(220,  50,  50),  // 红
+    QColor( 50, 110, 220),  // 蓝
+    QColor( 40, 170,  60),  // 绿
+    QColor(220, 140,   0),  // 橙
+    QColor(150,  50, 210),  // 紫
+    QColor(  0, 180, 180),  // 青
+    QColor(220, 100, 180),  // 粉红
+    QColor(100, 200, 100),  // 浅绿
+};
+
 QChartView* MainWidget::buildTempChart()
 {
     if (!calXLSXInstance) return nullptr;
@@ -188,12 +204,12 @@ QChartView* MainWidget::buildTempChart()
     chart->setTitle("温度 - 时间曲线");
     chart->legend()->setVisible(true);
 
-    // 对每个已输入的热电偶通道绘制一条折线
+    // 对每个已输入的热电偶通道绘制一条折线，用调色板颜色区分
     for (int i = 0; i < thermocoupleWidgets.size(); ++i) {
-        // 找到该 container 内的 QLineEdit，读取通道号
         QLineEdit* le = thermocoupleWidgets[i]->findChild<QLineEdit*>();
         if (!le || le->text().isEmpty()) continue;
-        QString tcName = "TC " + le->text().trimmed();
+        QString tcName  = "TC " + le->text().trimmed();
+        QString seriesLabel = QString("热电偶%1 (%2)").arg(i + 1).arg(tcName);
         QVector<double> temps = calXLSXInstance->getColumnDataByName(tcName);
         if (temps.isEmpty()) continue;
 
@@ -202,7 +218,12 @@ QChartView* MainWidget::buildTempChart()
         QVector<double> v = downsample(temps.mid(0, n), 500);
 
         QLineSeries* series = new QLineSeries();
-        series->setName(tcName);
+        series->setName(seriesLabel);
+        // 为每条线指定不同颜色
+        QColor color = kTcColorPalette[i % kTcColorPalette.size()];
+        QPen pen(color);
+        pen.setWidth(2);
+        series->setPen(pen);
         for (int j = 0; j < t.size(); ++j)
             series->append(t[j], v[j]);
         chart->addSeries(series);
@@ -303,18 +324,23 @@ QChartView* MainWidget::buildCombinedChart()
     axisP->setTickCount(8);
     chart->addAxis(axisP, Qt::AlignRight);
 
-    // 温度线
+    // 温度线（各热电偶用不同颜色）
     for (int i = 0; i < thermocoupleWidgets.size(); ++i) {
         QLineEdit* le = thermocoupleWidgets[i]->findChild<QLineEdit*>();
         if (!le || le->text().isEmpty()) continue;
-        QString tcName = "TC " + le->text().trimmed();
+        QString tcName     = "TC " + le->text().trimmed();
+        QString seriesLabel = QString("热电偶%1 (%2)").arg(i + 1).arg(tcName);
         QVector<double> temps = calXLSXInstance->getColumnDataByName(tcName);
         if (temps.isEmpty()) continue;
         int n = qMin(times.size(), temps.size());
         QVector<double> t = downsample(times.mid(0, n), 500);
         QVector<double> v = downsample(temps.mid(0, n), 500);
         QLineSeries* series = new QLineSeries();
-        series->setName(tcName);
+        series->setName(seriesLabel);
+        QColor color = kTcColorPalette[i % kTcColorPalette.size()];
+        QPen tcPen(color);
+        tcPen.setWidth(2);
+        series->setPen(tcPen);
         for (int j = 0; j < t.size(); ++j) series->append(t[j], v[j]);
         chart->addSeries(series);
         series->attachAxis(axisX);
@@ -395,16 +421,284 @@ void MainWidget::hideChart()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 报表按钮
+// 导出检测报表（xlsx）
+// ─────────────────────────────────────────────────────────────────────────────
+void MainWidget::on_btnOutputXLSX_clicked()
+{
+    if (!calXLSXInstance) {
+        QMessageBox::warning(this, "提示", "请先导入 Excel 文件");
+        return;
+    }
+
+    QString defaultName = QFileInfo(m_settingsKey).baseName() + "_检测报表.xlsx";
+    QString savePath = QFileDialog::getSaveFileName(
+        this, "导出检测报表", defaultName, "Excel Files (*.xlsx)");
+    if (savePath.isEmpty()) return;
+    if (!savePath.endsWith(".xlsx", Qt::CaseInsensitive))
+        savePath += ".xlsx";
+
+    if (QFile::exists(savePath))
+        QFile::remove(savePath);
+
+    XLDocument outDoc;
+    outDoc.create(savePath.toStdString());
+    auto wks = outDoc.workbook().worksheet("Sheet1");
+
+    int row = 1;
+
+    auto writeCell = [&](int r, int c, const QString& text) {
+        wks.cell(XLCellReference(r, c)).value() = text.toStdString();
+    };
+    auto numStr = [](double v) -> QString {
+        return QString::number(v, 'f', 4);
+    };
+    auto verdictStr = [](bool pass) -> QString {
+        return pass ? QString::fromUtf8("合格") : QString::fromUtf8("不合格");
+    };
+
+    // ── 表头 ──
+    writeCell(row, 1, "检测项目");
+    writeCell(row, 2, "标准值");
+    writeCell(row, 3, "实际值");
+    writeCell(row, 4, "合格判定");
+    row++;
+
+    // ── 1. 升温前袋内压标准 ──
+    {
+        QString uText = ui->lineEdit_StandardPressure->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = calXLSXInstance->standardPressure;
+        writeCell(row, 1, "升温前袋内压标准");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, numStr(aVal));
+        writeCell(row, 4, uText.isEmpty()
+            ? QString::fromUtf8("—") : verdictStr(aVal <= uVal));
+        row++;
+    }
+
+    // ── 2. 固化过程袋内压标准 ──
+    {
+        QString uText = ui->lineEdit_2->text().trimmed();
+        writeCell(row, 1, "固化过程袋内压标准");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, QString::fromUtf8("—"));
+        writeCell(row, 4, QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 3. 结束温度最大值 ──
+    {
+        QString uText = ui->lineEdit_endTempMax->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = calXLSXInstance->endTemp;
+        writeCell(row, 1, "结束温度最大值");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, numStr(aVal));
+        writeCell(row, 4, uText.isEmpty()
+            ? QString::fromUtf8("—") : verdictStr(aVal <= uVal));
+        row++;
+    }
+
+    // ── 4. 通大气前袋内压 ──
+    {
+        QString uText = ui->lineEdit_VBeforeAir->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = calXLSXInstance->pressureBeforeAir;
+        bool hasData = !uText.isEmpty() && aVal != 0.0;
+        writeCell(row, 1, "通大气前袋内压");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal != 0.0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, hasData
+            ? verdictStr(qAbs(uVal - aVal) <= 1.0) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 5. 通大气后首个罐压 ──
+    {
+        QString uText = ui->lineEdit_VAfterAir->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = calXLSXInstance->pressureAfterAir;
+        bool hasData = !uText.isEmpty() && aVal != 0.0;
+        writeCell(row, 1, "通大气后首个罐压");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal != 0.0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, hasData
+            ? verdictStr(qAbs(uVal - aVal) <= 1.0) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    int vpn = ui->lineEdit_VPipeNum->text().toInt();
+
+    // 确保保温段起止行已计算（压力统计依赖此值）
+    if ((calXLSXInstance->holdTmpStartRow == -1
+         || calXLSXInstance->holdTmpEndRow == -1)
+        && !thermocoupleWidgets.isEmpty())
+    {
+        QLineEdit* tcLe = thermocoupleWidgets[0]->findChild<QLineEdit*>();
+        if (tcLe && !tcLe->text().isEmpty())
+            calXLSXInstance->listListDataByChannel(
+                tcLe->text().trimmed().toInt());
+    }
+
+    // ── 6. 保温结束前罐压下限 ──
+    {
+        QString uText = ui->lineEdit_holdTmpPressureMin->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = (vpn > 0) ? calXLSXInstance->getHoldTmpMinPressure(vpn) : -1;
+        bool ok = !uText.isEmpty() && aVal >= 0;
+        writeCell(row, 1, "保温结束前罐压下限");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal >= 0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, ok ? verdictStr(aVal >= uVal) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 7. 保温结束前罐压上限 ──
+    {
+        QString uText = ui->lineEdit_holdTmpPressureMax->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = (vpn > 0) ? calXLSXInstance->getHoldTmpMaxPressure(vpn) : -1;
+        bool ok = !uText.isEmpty() && aVal >= 0;
+        writeCell(row, 1, "保温结束前罐压上限");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal >= 0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, ok ? verdictStr(aVal <= uVal) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 8. 降温过程罐压下限 ──
+    {
+        QString uText = ui->lineEdit_reduceTmpPressureMin->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = (vpn > 0)
+            ? calXLSXInstance->getReduceTmpMinPreesure(vpn) : -1;
+        bool ok = !uText.isEmpty() && aVal >= 0;
+        writeCell(row, 1, "降温过程罐压下限");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal >= 0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, ok ? verdictStr(aVal >= uVal) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 9. 降温过程罐压上限 ──
+    {
+        QString uText = ui->lineEdit_reduceTmpPressureMax->text().trimmed();
+        double  uVal  = uText.toDouble();
+        double  aVal  = (vpn > 0)
+            ? calXLSXInstance->getReduceTmpMaxPreesure(vpn) : -1;
+        bool ok = !uText.isEmpty() && aVal >= 0;
+        writeCell(row, 1, "降温过程罐压上限");
+        writeCell(row, 2, uText.isEmpty() ? QString::fromUtf8("—") : uText);
+        writeCell(row, 3, aVal >= 0 ? numStr(aVal) : QString::fromUtf8("—"));
+        writeCell(row, 4, ok ? verdictStr(aVal <= uVal) : QString::fromUtf8("—"));
+        row++;
+    }
+
+    // ── 温度段速率 ──────────────────────────────────────────────────────────
+    // 保存当前热电偶状态，导出结束后恢复
+    QString savedTcNum = thermocoupleNum;
+
+    // ── 升温段 ──
+    for (int i = 0; i < risenTmpWidgets.size(); ++i) {
+        // 切换到对应热电偶（第N段 ↔ 热电偶N）
+        int tcIdx = qMin(i + 1, (int)thermocoupleWidgets.size()) - 1;
+        if (tcIdx >= 0) {
+            QLineEdit* tcLe = thermocoupleWidgets[tcIdx]->findChild<QLineEdit*>();
+            if (tcLe && !tcLe->text().isEmpty())
+                thermocoupleNum = tcLe->text().trimmed();
+        }
+
+        QList<QLineEdit*> les = risenTmpWidgets[i]->findChildren<QLineEdit*>();
+        double startT = (les.size() > 0 && !les[0]->text().isEmpty())
+                        ? les[0]->text().toDouble() : 0;
+        double endT   = (les.size() > 1 && !les[1]->text().isEmpty())
+                        ? les[1]->text().toDouble() : 0;
+        QString minText = (les.size() > 2) ? les[2]->text().trimmed() : "";
+        QString maxText = (les.size() > 3) ? les[3]->text().trimmed() : "";
+
+        calXLSXInstance->getRisenStartTmp(this, startT);
+        calXLSXInstance->getRisenEndTmp(this, endT);
+        double actMin = calXLSXInstance->getRisenMinRate();
+        double actMax = calXLSXInstance->getRisenMaxRate();
+
+        QString seg = QString("升温段%1").arg(i + 1);
+        writeCell(row, 1, seg + " 最小速率");
+        writeCell(row, 2, minText.isEmpty() ? QString::fromUtf8("—") : minText);
+        writeCell(row, 3, numStr(actMin));
+        writeCell(row, 4, minText.isEmpty()
+            ? QString::fromUtf8("—")
+            : verdictStr(minText.toDouble() <= actMin));
+        row++;
+
+        writeCell(row, 1, seg + " 最大速率");
+        writeCell(row, 2, maxText.isEmpty() ? QString::fromUtf8("—") : maxText);
+        writeCell(row, 3, numStr(actMax));
+        writeCell(row, 4, maxText.isEmpty()
+            ? QString::fromUtf8("—")
+            : verdictStr(maxText.toDouble() >= actMax));
+        row++;
+    }
+
+    // ── 降温段 ──
+    for (int i = 0; i < reduceTmpWidgets.size(); ++i) {
+        int tcIdx = qMin(i + 1, (int)thermocoupleWidgets.size()) - 1;
+        if (tcIdx >= 0) {
+            QLineEdit* tcLe = thermocoupleWidgets[tcIdx]->findChild<QLineEdit*>();
+            if (tcLe && !tcLe->text().isEmpty())
+                thermocoupleNum = tcLe->text().trimmed();
+        }
+
+        QList<QLineEdit*> les = reduceTmpWidgets[i]->findChildren<QLineEdit*>();
+        double startT = (les.size() > 0 && !les[0]->text().isEmpty())
+                        ? les[0]->text().toDouble() : 0;
+        double endT   = (les.size() > 1 && !les[1]->text().isEmpty())
+                        ? les[1]->text().toDouble() : 0;
+        QString minText = (les.size() > 2) ? les[2]->text().trimmed() : "";
+        QString maxText = (les.size() > 3) ? les[3]->text().trimmed() : "";
+
+        calXLSXInstance->getReduceStartTmp(this, startT);
+        calXLSXInstance->getReduceEndTmp(this, endT);
+        double actMin = calXLSXInstance->getReduceMinRate();
+        double actMax = calXLSXInstance->getReduceMaxRate();
+
+        QString seg = QString("降温段%1").arg(i + 1);
+        writeCell(row, 1, seg + " 最小速率");
+        writeCell(row, 2, minText.isEmpty() ? QString::fromUtf8("—") : minText);
+        writeCell(row, 3, numStr(actMin));
+        writeCell(row, 4, minText.isEmpty()
+            ? QString::fromUtf8("—")
+            : verdictStr(minText.toDouble() <= actMin));
+        row++;
+
+        writeCell(row, 1, seg + " 最大速率");
+        writeCell(row, 2, maxText.isEmpty() ? QString::fromUtf8("—") : maxText);
+        writeCell(row, 3, numStr(actMax));
+        writeCell(row, 4, maxText.isEmpty()
+            ? QString::fromUtf8("—")
+            : verdictStr(maxText.toDouble() >= actMax));
+        row++;
+    }
+
+    thermocoupleNum = savedTcNum;
+
+    outDoc.save();
+    outDoc.close();
+
+    QMessageBox::information(this, "导出成功",
+        QString("检测报表已导出至:\n%1").arg(savePath));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 报表管理按钮（甲方审核乙方提交的报表）
 // ─────────────────────────────────────────────────────────────────────────────
 void MainWidget::on_btnReport_clicked()
 {
-    if (!reportWidget) {
-        reportWidget = new ReportWidget(this);
+    if (!reportManagerWidget) {
+        reportManagerWidget = new ReportManagerWidget(this);
     }
-    reportWidget->show();
-    reportWidget->raise();
-    reportWidget->activateWindow();
+    reportManagerWidget->show();
+    reportManagerWidget->raise();
+    reportManagerWidget->activateWindow();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -500,7 +794,17 @@ void MainWidget::on_lineEdit_VPipeNum_returnPressed()
 {
     VPipeNum = ui->lineEdit_VPipeNum->text().toInt();
     qDebug() << "真空管道号:" << VPipeNum;
-    if (calXLSXInstance) calXLSXInstance->selectVPipe(VPipeNum);
+    if (!calXLSXInstance) return;
+
+    calXLSXInstance->selectVPipe(VPipeNum);
+
+    // 检测到压力突变后，自动将临界值填入对应字段
+    if (calXLSXInstance->pressureBeforeAir != 0.0)
+        ui->lineEdit_VBeforeAir->setText(
+            QString::number(calXLSXInstance->pressureBeforeAir, 'f', 4));
+    if (calXLSXInstance->pressureAfterAir != 0.0)
+        ui->lineEdit_VAfterAir->setText(
+            QString::number(calXLSXInstance->pressureAfterAir, 'f', 4));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -583,19 +887,32 @@ void MainWidget::on_btnAddRisenTmp_clicked()
     ui->scrollAreaWidgetContents->layout()->addWidget(container);
     risenTmpWidgets.append(container);
 
-    // 局部保存当前指针，供 lambda 捕获
+    // 局部保存当前指针及段索引，供 lambda 捕获
     QLineEdit* leStart = risenStartTempLineEdit;
     QLineEdit* leEnd   = risenEndTempLineEdit;
     QLineEdit* leMin   = risenMinRateLineEdit;
     QLineEdit* leMax   = risenMaxRateLineEdit;
+    int segIdx = risenTmpCount; // 当前段序号（1-based），用于定位对应热电偶
+
+    // 切换到与本段对应的热电偶通道（热电偶N ↔ 温度段N，越界则取最后一个）
+    auto applySegTc = [=]() {
+        int tcIdx = qMin(segIdx, (int)thermocoupleWidgets.size()) - 1;
+        if (tcIdx >= 0) {
+            QLineEdit* tcLe = thermocoupleWidgets[tcIdx]->findChild<QLineEdit*>();
+            if (tcLe && !tcLe->text().isEmpty())
+                thermocoupleNum = tcLe->text().trimmed();
+        }
+    };
 
     connect(leStart, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getRisenStartTmp(this, leStart->text().toDouble());
+        if (!calXLSXInstance) return;
+        applySegTc();
+        calXLSXInstance->getRisenStartTmp(this, leStart->text().toDouble());
     });
     connect(leEnd, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getRisenEndTmp(this, leEnd->text().toDouble());
+        if (!calXLSXInstance) return;
+        applySegTc();
+        calXLSXInstance->getRisenEndTmp(this, leEnd->text().toDouble());
     });
     connect(leMin, &QLineEdit::returnPressed, this, [=]() {
         if (!calXLSXInstance) return;
@@ -663,13 +980,25 @@ void MainWidget::on_btnAddHoldTmp_clicked()
     ui->scrollAreaWidgetContents_2->layout()->addWidget(container);
     holdTmpWidgets.append(container);
 
+    int holdSegIdx = holdTmpCount; // 当前保温段序号（1-based）
+    auto applyHoldSegTc = [=]() {
+        int tcIdx = qMin(holdSegIdx, (int)thermocoupleWidgets.size()) - 1;
+        if (tcIdx >= 0) {
+            QLineEdit* tcLe = thermocoupleWidgets[tcIdx]->findChild<QLineEdit*>();
+            if (tcLe && !tcLe->text().isEmpty())
+                thermocoupleNum = tcLe->text().trimmed();
+        }
+    };
+
     connect(leHoldStart, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getHoldStartTmp(this, leHoldStart->text().toDouble());
+        if (!calXLSXInstance) return;
+        applyHoldSegTc();
+        calXLSXInstance->getHoldStartTmp(this, leHoldStart->text().toDouble());
     });
     connect(leHoldEnd, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getHoldEndTmp(this, leHoldEnd->text().toDouble());
+        if (!calXLSXInstance) return;
+        applyHoldSegTc();
+        calXLSXInstance->getHoldEndTmp(this, leHoldEnd->text().toDouble());
     });
 }
 
@@ -725,13 +1054,25 @@ void MainWidget::on_btnAddReduceTmp_clicked()
     ui->scrollAreaWidgetContents_3->layout()->addWidget(container);
     reduceTmpWidgets.append(container);
 
+    int reduceSegIdx = reduceTmpCount; // 当前降温段序号（1-based）
+    auto applyReduceSegTc = [=]() {
+        int tcIdx = qMin(reduceSegIdx, (int)thermocoupleWidgets.size()) - 1;
+        if (tcIdx >= 0) {
+            QLineEdit* tcLe = thermocoupleWidgets[tcIdx]->findChild<QLineEdit*>();
+            if (tcLe && !tcLe->text().isEmpty())
+                thermocoupleNum = tcLe->text().trimmed();
+        }
+    };
+
     connect(leRStart, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getReduceStartTmp(this, leRStart->text().toDouble());
+        if (!calXLSXInstance) return;
+        applyReduceSegTc();
+        calXLSXInstance->getReduceStartTmp(this, leRStart->text().toDouble());
     });
     connect(leREnd, &QLineEdit::returnPressed, this, [=]() {
-        if (calXLSXInstance)
-            calXLSXInstance->getReduceEndTmp(this, leREnd->text().toDouble());
+        if (!calXLSXInstance) return;
+        applyReduceSegTc();
+        calXLSXInstance->getReduceEndTmp(this, leREnd->text().toDouble());
     });
     connect(leRMin, &QLineEdit::returnPressed, this, [=]() {
         if (!calXLSXInstance) return;
@@ -754,6 +1095,37 @@ void MainWidget::on_btnRemoveReduceTmp_clicked()
         w->deleteLater();
         reduceTmpCount--;
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 通大气前/后压力比较
+// ─────────────────────────────────────────────────────────────────────────────
+void MainWidget::on_lineEdit_VBeforeAir_returnPressed()
+{
+    if (ui->lineEdit_VBeforeAir->text().isEmpty() || !calXLSXInstance) return;
+    double userVal   = ui->lineEdit_VBeforeAir->text().toDouble();
+    double detected  = calXLSXInstance->pressureBeforeAir;
+    if (detected == 0.0) {
+        qDebug() << "尚未检测到压力突变，请先输入真空管道号并按回车";
+        return;
+    }
+    qDebug() << "通大气前袋内压 — 输入值:" << userVal
+             << "  检测到的临界值:" << detected
+             << (qAbs(userVal - detected) <= 1.0 ? "  [合格]" : "  [不合格]");
+}
+
+void MainWidget::on_lineEdit_VAfterAir_returnPressed()
+{
+    if (ui->lineEdit_VAfterAir->text().isEmpty() || !calXLSXInstance) return;
+    double userVal   = ui->lineEdit_VAfterAir->text().toDouble();
+    double detected  = calXLSXInstance->pressureAfterAir;
+    if (detected == 0.0) {
+        qDebug() << "尚未检测到压力突变，请先输入真空管道号并按回车";
+        return;
+    }
+    qDebug() << "通大气后首个压力 — 输入值:" << userVal
+             << "  检测到的突变后值:" << detected
+             << (qAbs(userVal - detected) <= 1.0 ? "  [合格]" : "  [不合格]");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -817,9 +1189,9 @@ void MainWidget::on_btnSave_clicked()
     s.setValue("StandardPressure",          ui->lineEdit_StandardPressure->text());
     s.setValue("lineEdit_2",                ui->lineEdit_2->text());
     s.setValue("endTempMax",                ui->lineEdit_endTempMax->text());
-    s.setValue("lineEdit_4",                ui->lineEdit_4->text());
-    s.setValue("lineEdit_5",                ui->lineEdit_5->text());
-    s.setValue("lineEdit_6",                ui->lineEdit_6->text());
+    s.setValue("lineEdit_timeInterval",                ui->lineEdit_timeInterval->text());
+    s.setValue("VBeforeAir",                ui->lineEdit_VBeforeAir->text());
+    s.setValue("VAfterAir",                 ui->lineEdit_VAfterAir->text());
     s.setValue("holdTmpPressureMin",        ui->lineEdit_holdTmpPressureMin->text());
     s.setValue("holdTmpPressureMax",        ui->lineEdit_holdTmpPressureMax->text());
     s.setValue("reduceTmpPressureMin",      ui->lineEdit_reduceTmpPressureMin->text());
@@ -913,9 +1285,9 @@ void MainWidget::loadSavedData()
     restore(ui->lineEdit_StandardPressure,      "StandardPressure");
     restore(ui->lineEdit_2,                     "lineEdit_2");
     restore(ui->lineEdit_endTempMax,            "endTempMax");
-    restore(ui->lineEdit_4,                     "lineEdit_4", "10");
-    restore(ui->lineEdit_5,                     "lineEdit_5");
-    restore(ui->lineEdit_6,                     "lineEdit_6");
+    restore(ui->lineEdit_timeInterval,          "lineEdit_timeInterval");
+    restore(ui->lineEdit_VBeforeAir,            "VBeforeAir");
+    restore(ui->lineEdit_VAfterAir,             "VAfterAir");
     restore(ui->lineEdit_holdTmpPressureMin,    "holdTmpPressureMin");
     restore(ui->lineEdit_holdTmpPressureMax,    "holdTmpPressureMax");
     restore(ui->lineEdit_reduceTmpPressureMin,  "reduceTmpPressureMin");
@@ -988,9 +1360,9 @@ void MainWidget::resetToDefaults()
     ui->lineEdit_StandardPressure->clear();
     ui->lineEdit_2->clear();
     ui->lineEdit_endTempMax->clear();
-    ui->lineEdit_4->setText("10");   // 该字段有默认值
-    ui->lineEdit_5->clear();
-    ui->lineEdit_6->clear();
+    ui->lineEdit_timeInterval->setText("10");   // 该字段有默认值
+    ui->lineEdit_VBeforeAir->clear();
+    ui->lineEdit_VAfterAir->clear();
     ui->lineEdit_holdTmpPressureMin->clear();
     ui->lineEdit_holdTmpPressureMax->clear();
     ui->lineEdit_reduceTmpPressureMin->clear();

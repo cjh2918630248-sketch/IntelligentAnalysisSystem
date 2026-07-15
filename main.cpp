@@ -1,4 +1,4 @@
-#include "enterwidget.h"
+#include "loginwidget.h"
 #include <QApplication>
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -245,8 +245,8 @@ int main(int argc, char *argv[])
     // 应用全局样式表
     a.setStyleSheet(kAppStyleSheet);
 
-    EnterWidget enterWidget;
-    enterWidget.show();
+    LoginWidget loginWidget;
+    loginWidget.show();
 
     return a.exec();
 }

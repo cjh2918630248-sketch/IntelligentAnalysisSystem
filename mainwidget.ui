@@ -127,7 +127,7 @@
           </widget>
          </item>
          <item>
-          <widget class="QLineEdit" name="lineEdit_4">
+          <widget class="QLineEdit" name="lineEdit_timeInterval">
            <property name="text">
             <string>10</string>
            </property>
@@ -145,7 +145,7 @@
           </widget>
          </item>
          <item>
-          <widget class="QLineEdit" name="lineEdit_5"/>
+          <widget class="QLineEdit" name="lineEdit_VBeforeAir"/>
          </item>
         </layout>
        </item>
@@ -159,7 +159,7 @@
           </widget>
          </item>
          <item>
-          <widget class="QLineEdit" name="lineEdit_6"/>
+          <widget class="QLineEdit" name="lineEdit_VAfterAir"/>
          </item>
         </layout>
        </item>
@@ -257,9 +257,6 @@
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_rightTop">
         <property name="spacing">
-         <number>6</number>
-        </property>
-        <property name="margin" stdset="0">
          <number>6</number>
         </property>
         <item>
@@ -469,6 +466,25 @@
           <item>
            <layout class="QHBoxLayout" name="GraphicView">
             <item>
+             <widget class="QPushButton" name="btnOutputXLSX">
+              <property name="minimumSize">
+               <size>
+                <width>100</width>
+                <height>0</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>100</width>
+                <height>16777215</height>
+               </size>
+              </property>
+              <property name="text">
+               <string>导出表格</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QPushButton" name="btnReport">
               <property name="minimumSize">
                <size>
@@ -483,7 +499,7 @@
                </size>
               </property>
               <property name="text">
-               <string>查看报表</string>
+               <string>报表管理</string>
               </property>
              </widget>
             </item>

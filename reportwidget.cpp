@@ -1,18 +1,34 @@
 #include "reportwidget.h"
 #include "docxwriter.h"
+#include "databasemanager.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QDateTime>
 #include <QRegularExpression>
+#include <QSet>
+#include <QBuffer>
+#include <QSqlError>
 
 ReportWidget::ReportWidget(QWidget* parent)
     : QWidget(parent)
 {
-    setWindowTitle("查看报表 - 热分布计划");
+    setWindowTitle("提交报表 - 热分布计划");
     setWindowFlags(Qt::Window);
     resize(780, 900);
     setupUI();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 乙方模式：显示"提交报表"按钮，记录提交者
+// ─────────────────────────────────────────────────────────────────────────────
+void ReportWidget::setupPartyBMode(const QString& username)
+{
+    m_submitter = username;
+    if (btnSubmit) {
+        btnSubmit->setVisible(true);
+    }
+    setWindowTitle(QString("提交报表 - %1").arg(username));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -44,7 +60,11 @@ void ReportWidget::setupUI()
     setupHeaderArea(mainLayout);
     setupSectionArea(mainLayout);
 
-    // 生成报表按钮
+    // 按钮行
+    QHBoxLayout* btnRow = new QHBoxLayout();
+    btnRow->setSpacing(10);
+
+    // 生成 Word 文档按钮（始终可见）
     btnGenerate = new QPushButton("生成报表 (Word文档)");
     btnGenerate->setMinimumHeight(40);
     btnGenerate->setStyleSheet(
@@ -52,7 +72,20 @@ void ReportWidget::setupUI()
         " border-radius:6px; padding:6px 24px; }"
         "QPushButton:hover { background-color:#1558b0; }");
     connect(btnGenerate, &QPushButton::clicked, this, &ReportWidget::on_btnGenerate_clicked);
-    mainLayout->addWidget(btnGenerate);
+    btnRow->addWidget(btnGenerate);
+
+    // 提交到系统按钮（乙方模式时才可见）
+    btnSubmit = new QPushButton("提交报表到系统");
+    btnSubmit->setMinimumHeight(40);
+    btnSubmit->setVisible(false);
+    btnSubmit->setStyleSheet(
+        "QPushButton { background-color:#10B981; color:white; font-size:14px;"
+        " border-radius:6px; padding:6px 24px; }"
+        "QPushButton:hover { background-color:#059669; }");
+    connect(btnSubmit, &QPushButton::clicked, this, &ReportWidget::on_btnSubmit_clicked);
+    btnRow->addWidget(btnSubmit);
+
+    mainLayout->addLayout(btnRow);
 
     scroll->setWidget(content);
     outerLayout->addWidget(scroll);
@@ -187,7 +220,6 @@ void ReportWidget::insertImageForSection(int idx)
 // ─────────────────────────────────────────────────────────────────────────────
 void ReportWidget::on_btnGenerate_clicked()
 {
-    // 收集头部信息
     DocxWriter::HeaderInfo header;
     header.fileName = editFileName ? editFileName->text().trimmed() : "";
     header.approver = editApprover ? editApprover->text().trimmed() : "";
@@ -200,7 +232,6 @@ void ReportWidget::on_btnGenerate_clicked()
         return;
     }
 
-    // 收集板块内容
     QList<DocxWriter::Section> docSections;
     for (const auto& sec : sections) {
         DocxWriter::Section ds;
@@ -211,7 +242,6 @@ void ReportWidget::on_btnGenerate_clicked()
         docSections << ds;
     }
 
-    // 输出路径：程序所在目录
     QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
     QString safeFileName = header.fileName;
     safeFileName.replace(QRegularExpression("[\\\\/:*?\"<>|]"), "_");
@@ -227,5 +257,66 @@ void ReportWidget::on_btnGenerate_clicked()
     } else {
         QMessageBox::critical(this, "失败",
             QString("报表生成失败，请检查目录权限。\n路径：%1").arg(outputPath));
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 乙方：提交报表到 MySQL 数据库
+// ─────────────────────────────────────────────────────────────────────────────
+void ReportWidget::on_btnSubmit_clicked()
+{
+    QString fileName = editFileName ? editFileName->text().trimmed() : "";
+    if (fileName.isEmpty()) {
+        QMessageBox::warning(this, "提示", "请填写文件名后再提交报表");
+        return;
+    }
+
+    if (!DatabaseManager::isConnected()) {
+        QMessageBox::critical(this, "错误", "数据库未连接，无法提交报表。");
+        return;
+    }
+
+    // 将图片转为 QByteArray (PNG)
+    auto imageToBytes = [](const QImage& img) -> QByteArray {
+        if (img.isNull()) return {};
+        QByteArray ba;
+        QBuffer buf(&ba);
+        buf.open(QIODevice::WriteOnly);
+        img.save(&buf, "PNG");
+        return ba;
+    };
+
+    QSqlQuery q(DatabaseManager::database());
+    q.prepare(
+        "INSERT INTO reports "
+        "(file_name, approver, reviewer, checker, author, "
+        " sec1_content, sec2_content, sec3_content, sec4_content, "
+        " sec5_content, sec6_content, sec5_image, sec6_image, "
+        " submitted_by) "
+        "VALUES "
+        "(:fn, :ap, :rv, :ck, :au, "
+        " :s1, :s2, :s3, :s4, :s5, :s6, :i5, :i6, :sb)");
+
+    q.bindValue(":fn", fileName);
+    q.bindValue(":ap", editApprover ? editApprover->text().trimmed() : "");
+    q.bindValue(":rv", editReviewer ? editReviewer->text().trimmed() : "");
+    q.bindValue(":ck", editChecker  ? editChecker->text().trimmed()  : "");
+    q.bindValue(":au", editAuthor   ? editAuthor->text().trimmed()   : "");
+
+    for (int i = 0; i < 6 && i < sections.size(); ++i) {
+        QString key = QString(":s%1").arg(i + 1);
+        q.bindValue(key, sections[i].textEdit
+                        ? sections[i].textEdit->toPlainText() : "");
+    }
+    q.bindValue(":i5", sections.size() > 4 ? imageToBytes(sections[4].image) : QByteArray());
+    q.bindValue(":i6", sections.size() > 5 ? imageToBytes(sections[5].image) : QByteArray());
+    q.bindValue(":sb", m_submitter);
+
+    if (q.exec()) {
+        QMessageBox::information(this, "提交成功",
+            "报表已成功提交到系统，等待甲方审核。");
+    } else {
+        QMessageBox::critical(this, "提交失败",
+            "数据库写入失败：\n" + q.lastError().text());
     }
 }

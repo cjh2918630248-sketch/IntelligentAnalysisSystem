@@ -319,6 +319,57 @@ void CalXLSX::selectVPipe(int VPipeNum)
     int dataStart = isHeaderRow ? listStartRow + 2 : listStartRow;
     standardPressure = wks.cell(XLCellReference(dataStart, listCol)).value();
     qDebug() << "读取到的升温前袋内压:" << standardPressure;
+
+    // 检测压力突变，计算通大气前/后临界压力
+    findPressureSurge(VPipeNum);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// findPressureSurge：扫描真空管道列，检测首次压力突变（相邻行差值绝对值>20）
+//   pressureBeforeAir = 突变两值中的较小值（通大气前临界值）
+//   pressureAfterAir  = 突变两值中的较大值（通大气后首个值）
+// ─────────────────────────────────────────────────────────────────────────────
+void CalXLSX::findPressureSurge(int VPipeNum)
+{
+    pressureBeforeAir = 0.0;
+    pressureAfterAir  = 0.0;
+
+    auto wks = doc.workbook().worksheet(1);
+    QString name = "VL " + QString::number(VPipeNum);
+    int col = findColumnByName(name);
+    if (col == -1) {
+        qDebug() << "findPressureSurge: 未找到列" << name;
+        return;
+    }
+
+    int dataStart = startRow + 2; // 真实数据起始行（跳过表头和单位行）
+
+    for (int row = dataStart + 1; row <= rowCount; row++) {
+        auto prevCell = wks.cell(XLCellReference(row - 1, col));
+        auto currCell = wks.cell(XLCellReference(row,     col));
+
+        auto prevType = prevCell.value().type();
+        auto currType = currCell.value().type();
+
+        bool prevIsNum = (prevType == XLValueType::Float || prevType == XLValueType::Integer);
+        bool currIsNum = (currType == XLValueType::Float || currType == XLValueType::Integer);
+
+        if (!prevIsNum || !currIsNum) break; // 超出数据区域
+
+        double prevVal = static_cast<double>(prevCell.value());
+        double currVal = static_cast<double>(currCell.value());
+
+        if (qAbs(currVal - prevVal) > 20.0) {
+            pressureBeforeAir = qMin(prevVal, currVal); // 较小值 = 通大气前临界值
+            pressureAfterAir  = qMax(prevVal, currVal); // 较大值 = 通大气后首个值
+            qDebug() << "检测到压力突变: 行" << row
+                     << "前值=" << prevVal << "后值=" << currVal
+                     << "通大气前临界值=" << pressureBeforeAir
+                     << "通大气后首个值=" << pressureAfterAir;
+            return;
+        }
+    }
+    qDebug() << "findPressureSurge: 未检测到差值>20的压力突变";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -368,9 +419,17 @@ double CalXLSX::getReduceTmpMinPreesure(int VNum)
 
     double minVal = std::numeric_limits<double>::max();
     for (int row = holdTmpEndRow; row <= rowCount; row++) {
-        double v = wks.cell(XLCellReference(row, col)).value();
+        auto cell = wks.cell(XLCellReference(row, col));
+        auto type = cell.value().type();
+        if (type != XLValueType::Float && type != XLValueType::Integer)
+            break;
+        double v = static_cast<double>(cell.value());
         if (v == 0.0) break;
         if (v < minVal) minVal = v;
+    }
+    if (minVal == std::numeric_limits<double>::max()) {
+        qDebug() << "降温过程未找到有效压力数据";
+        return -1;
     }
     qDebug() << "降温过程压力最小值:" << minVal;
     return minVal;
@@ -386,9 +445,17 @@ double CalXLSX::getReduceTmpMaxPreesure(int VNum)
 
     double maxVal = -std::numeric_limits<double>::max();
     for (int row = holdTmpEndRow; row <= rowCount; row++) {
-        double v = wks.cell(XLCellReference(row, col)).value();
+        auto cell = wks.cell(XLCellReference(row, col));
+        auto type = cell.value().type();
+        if (type != XLValueType::Float && type != XLValueType::Integer)
+            break;
+        double v = static_cast<double>(cell.value());
         if (v == 0.0) break;
         if (v > maxVal) maxVal = v;
+    }
+    if (maxVal == -std::numeric_limits<double>::max()) {
+        qDebug() << "降温过程未找到有效压力数据";
+        return -1;
     }
     qDebug() << "降温过程压力最大值:" << maxVal;
     return maxVal;
@@ -400,9 +467,15 @@ double CalXLSX::calTmpRate(double /*startTmp*/, double /*endTmp*/)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// listListData：遍历TC列，确定保温段起止行
+// listListData / listListDataByChannel：遍历TC列，确定保温段起止行
 // ─────────────────────────────────────────────────────────────────────────────
 void CalXLSX::listListData(MainWidget* mainWidget)
+{
+    int channelNum = mainWidget->saveThermocoupleData();
+    listListDataByChannel(channelNum);
+}
+
+void CalXLSX::listListDataByChannel(int channelNum)
 {
     auto wks = doc.workbook().worksheet(1);
     int listStartRow = startRow;
@@ -410,8 +483,7 @@ void CalXLSX::listListData(MainWidget* mainWidget)
     bool foundHoldTmpStart = false;
     double holdTmpDif;
 
-    qDebug() << "CalXLSX::listListData listStartRow:" << listStartRow;
-    int channelNum = mainWidget->saveThermocoupleData();
+    qDebug() << "CalXLSX::listListDataByChannel listStartRow:" << listStartRow;
     QString completeChannelNum_TC = "TC " + QString::number(channelNum);
     qDebug() << "completeChannelNum_TC:" << completeChannelNum_TC;
 
@@ -425,14 +497,12 @@ void CalXLSX::listListData(MainWidget* mainWidget)
     endTemp = wks.cell(XLCellReference(rowCount, listCol)).value();
     qDebug() << "endTemp =" << endTemp;
 
-    // 真实数据从 startRow+2 开始
     if (!(wks.cell(XLCellReference(listStartRow, listCol)).value().type() == XLValueType::Float
        || wks.cell(XLCellReference(listStartRow, listCol)).value().type() == XLValueType::Integer)) {
         listStartRow += 2;
     }
     qDebug() << "数据起始行:" << listStartRow;
 
-    // 重置保温段
     holdTmpStartRow = -1;
     holdTmpEndRow   = -1;
 
@@ -646,10 +716,11 @@ double CalXLSX::getReduceStartTmp(MainWidget* mainWidget, double reduceStartTemp
 
     if (reduceStartTmpRow != -1) {
         qDebug() << "降温段开始温度:" << reduceStartTmp << "在" << reduceStartTmpRow << "行";
-        reduceMinRate_tmpDiff      = fabs(reduceStartTmp - cellValue_risenRowIndex1);
-        reduceMinRate_timeInterval = getTimeInterval() * fabs(reduceStartTmpRow - holdTmpEndRow);
-        reduceMinRate = (reduceMinRate_timeInterval > 0)
-            ? fabs(reduceMinRate_tmpDiff / reduceMinRate_timeInterval) : 0.0;
+        reduceMaxRate_tmpDiff      = fabs(reduceStartTmp - cellValue_risenRowIndex1);
+        reduceMaxRate_timeInterval = getTimeInterval() * fabs(reduceStartTmpRow - holdTmpEndRow);
+        reduceMaxRate = (reduceMaxRate_timeInterval > 0)
+            ? fabs(reduceMaxRate_tmpDiff / reduceMaxRate_timeInterval) : 0.0;
+        qDebug() << "降温段最大速率:" << reduceMaxRate;
         return reduceStartTmp;
     }
     return 0.0;
@@ -685,10 +756,11 @@ double CalXLSX::getReduceEndTmp(MainWidget* mainWidget, double reduceEndTempValu
 
     if (reduceEndTmpRow != -1) {
         qDebug() << "降温段结束温度:" << reduceEndTmp << "在" << reduceEndTmpRow << "行";
-        reduceMaxRate_tmpDiff      = fabs(reduceEndTmp - cellValue_risenRowIndex1);
-        reduceMaxRate_timeInterval = getTimeInterval() * fabs(reduceEndTmpRow - holdTmpEndRow);
-        reduceMaxRate = (reduceMaxRate_timeInterval > 0)
-            ? fabs(reduceMaxRate_tmpDiff / reduceMaxRate_timeInterval) : 0.0;
+        reduceMinRate_tmpDiff      = fabs(reduceEndTmp - cellValue_risenRowIndex1);
+        reduceMinRate_timeInterval = getTimeInterval() * fabs(reduceEndTmpRow - holdTmpEndRow);
+        reduceMinRate = (reduceMinRate_timeInterval > 0)
+            ? fabs(reduceMinRate_tmpDiff / reduceMinRate_timeInterval) : 0.0;
+        qDebug() << "降温段最小速率:" << reduceMinRate;
         return reduceEndTmp;
     }
     return 0.0;

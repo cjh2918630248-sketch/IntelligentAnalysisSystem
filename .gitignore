@@ -1,0 +1,81 @@
+# Qt Creator
+.qtcreator/
+*.pro.user
+*.pro.user.*
+*.qbs.user
+*.qbs.user.*
+*.autosave
+
+# qmake / Qt 生成文件
+Makefile*
+*build-*
+*.qm
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+*.qmlc
+*.jsc
+
+# CMake
+CMakeLists.txt.user*
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+_deps/
+
+# 构建输出
+build/
+build-*/
+debug/
+release/
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.obj
+*.o
+*.pch
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.res
+
+# MSVC
+*.vcxproj*
+*.sln
+*.suo
+*.user
+*.userosscache
+*.opensdf
+*.sdf
+ipch/
+.vs/
+x64/
+x86/
+
+# clangd / IDE
+.cache/
+.clangd
+compile_commands.json
+.idea/
+.vscode/
+*.swp
+*~
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本地配置（含数据库密码等）
+db_config.ini

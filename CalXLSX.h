@@ -12,7 +12,7 @@
 
 using namespace OpenXLSX;
 
-// 进度回调：(百分比 0-100, 状态文字)
+// 进度回调：(百分比 0-100状态)
 using ProgressFn = std::function<void(int, const QString&)>;
 
 class CalXLSX : public QWidget {
@@ -21,7 +21,7 @@ class CalXLSX : public QWidget {
 public:
   explicit CalXLSX(QWidget *parent = nullptr);
   explicit CalXLSX(const QString &fileName, QWidget *parent = nullptr);
-  // progressFn 在构造阶段报告 0-20% 进度
+
   explicit CalXLSX(const QString &fileName, MainWidget* mainWidget,
                    ProgressFn progressFn = nullptr, QWidget *parent = nullptr);
   ~CalXLSX();
@@ -32,6 +32,10 @@ public:
   double standardPressure   = 0.0;
   int holdTmpStartRow       = -1;
   int holdTmpEndRow         = -1;
+
+  // 压力突变检测结果
+  double pressureBeforeAir  = 0.0; // 压力突变中的较小值（通大气前袋内压临界值）
+  double pressureAfterAir   = 0.0; // 压力突变中的较大值（通大气后首个压力值）
 
   double cellValue_risenRowIndex1 = 0.0;
   double risenMinRate             = 0.0;
@@ -50,9 +54,11 @@ public:
   double reduceMaxRate_timeInterval= 0.0;
   double reduceMaxRate_tmpDiff     = 0.0;
 
-  // ── 核心业务方法 ──
+  //核心业务方法
   void listListData(MainWidget* mainWidget);
+  void listListDataByChannel(int channelNum); // 直接按通道号分析保温段
   void selectVPipe(int VPipeNum);
+  void findPressureSurge(int VPipeNum); // 检测真空管道压力突变（差值>20）
   double getHoldTmpMinPressure(int VNum);
   double getHoldTmpMaxPressure(int VNum);
   double getReduceTmpMinPreesure(int VNum);
@@ -60,7 +66,6 @@ public:
   double calTmpRate(double startTmp, double endTmp);
   qint64 getTimeInterval();
 
-  // ── 数据访问方法 ──
   int getDataStartRow() const { return startRow; }
   int getDataRowCount() const { return rowCount; }
   int getDataColCount();

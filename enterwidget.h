@@ -13,6 +13,7 @@
 #include <QString>
 #include <QDebug>
 #include <QMessageBox>
+#include <QCloseEvent>
 
 #include "mainwidget.h"
 
@@ -25,8 +26,14 @@ public:
 
     QString getFileName();
 
+signals:
+    void windowClosed();   // 用户点击窗口 X 关闭时发出
+
 public:
     QString fileName;
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     QVBoxLayout* pVLay   = nullptr;

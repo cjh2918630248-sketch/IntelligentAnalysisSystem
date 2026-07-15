@@ -29,7 +29,7 @@
 
 class CalXLSX;
 class EnterWidget;
-class ReportWidget;
+class ReportManagerWidget;
 using namespace OpenXLSX;
 
 namespace Ui {
@@ -68,7 +68,7 @@ signals:
 private slots:
     void on_btnQuit_clicked();
     void on_btnSelect_clicked();
-    void on_btnReport_clicked();
+    void on_btnReport_clicked();   // 现在打开报表管理
     void on_btnAddThermocouple_clicked();
     void on_btnRemoveThermocouple_clicked();
     void on_lineEdit_VPipeNum_returnPressed();
@@ -80,10 +80,13 @@ private slots:
     void on_btnRemoveHoldTmp_clicked();
     void on_btnAddReduceTmp_clicked();
     void on_btnRemoveReduceTmp_clicked();
+    void on_lineEdit_VBeforeAir_returnPressed();
+    void on_lineEdit_VAfterAir_returnPressed();
     void on_lineEdit_holdTmpPressureMin_returnPressed();
     void on_lineEdit_holdTmpPressureMax_returnPressed();
     void on_lineEdit_reduceTmpPressureMin_returnPressed();
     void on_lineEdit_reduceTmpPressureMax_returnPressed();
+    void on_btnOutputXLSX_clicked();
     void on_btnSave_clicked();
     void on_btnClear_clicked();
 
@@ -127,9 +130,9 @@ private:
     QList<QWidget*> holdTmpWidgets;
     QList<QWidget*> reduceTmpWidgets;
 
-    CalXLSX*      calXLSXInstance = nullptr;
-    ReportWidget* reportWidget    = nullptr;
-    LoadingWidget* loadingWidget  = nullptr;
+    CalXLSX*             calXLSXInstance    = nullptr;
+    ReportManagerWidget* reportManagerWidget = nullptr;
+    LoadingWidget*       loadingWidget      = nullptr;
 
     // QSettings 分组键 = Excel 文件名（含扩展名），用于区分不同表格的配置
     QString m_settingsKey;
